@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WP Theme Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>WP Theme Doctor</h1><p>Audit a WordPress theme inventory CSV export for inactive themes, stale themes, available updates, missing parent themes, and a missing default fallback theme.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the WordPress theme inventory CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a WordPress theme inventory CSV here, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-stale">Stale months <span class="hint">(--stale-months)</span></label><input type="number" id="opt-stale" step="any" value="12"></div>
+<div><label for="opt-wp">WP version <span class="hint">(--wp-version)</span></label><input type="text" id="opt-wp" value="7.1"></div>
+<div><label for="opt-allow">Allow inactive <span class="hint">(--allow-inactive)</span></label><input type="number" id="opt-allow" step="any" value="1"></div>
+<div><label for="opt-asof">As of date <span class="hint">(--as-of, blank means now)</span></label><input type="text" id="opt-asof" value="2026-12-06" placeholder="2026-12-06"></div>
+<div><label for="opt-format">Output <span class="hint">(--json)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option></select></div>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/wp-theme-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of wp_theme_doctor.py. No DOM access in this block.
+// Python semantics that differ from JavaScript defaults are mirrored
+// explicitly: str.strip/split whitespace, str.lower and str.casefold,
+// int() and float() parsing (Unicode decimal digits, single
+// underscores between digits, the 4300 digit limit), repr() in error
+// messages, sorted() code point order, round half to even in
+// one-decimal formatting, datetime.fromisoformat plus the strptime
+// fallback formats, and the csv module reader.
+var ND_STARTS = [48, 1632, 1776, 1984, 2406, 2534, 2662, 2790, 2918,
+  3046, 3174, 3302, 3430, 3558, 3664, 3792, 3872, 4160, 4240, 6112,
+  6160, 6470, 6608, 6784, 6800, 6992, 7088, 7232, 7248, 42528, 43216,
+  43264, 43472, 43504, 43600, 44016, 65296, 66720, 68912, 69734,
+  69872, 69942, 70096, 70384, 70736, 70864, 71248, 71360, 71472,
+  71904, 72016, 72784, 73040, 73120, 73552, 92768, 92864, 93008,
+  120782, 120792, 120802, 120812, 120822, 123200, 123632, 124144,
+  125264, 130032];
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_WS_LEAD = new RegExp("^[" + PY_WS_CLASS + "]+");
+var PY_WS_TAIL = new RegExp("[" + PY_WS_CLASS + "]+$");
+var PY_WS_RUN = new RegExp("[" + PY_WS_CLASS + "]+");
+function pyStrip(s) {
+  return String(s).replace(PY_WS_LEAD, "").replace(PY_WS_TAIL, "");
+}
+// int() strips a smaller whitespace set than str.strip(): the C0
+// separators \x1c to \x1f are not stripped by int().
+var INT_WS_CLASS = "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var INT_WS_LEAD = new RegExp("^[" + INT_WS_CLASS + "]+");
+var INT_WS_TAIL = new RegExp("[" + INT_WS_CLASS + "]+$");
+function pyStripInt(s) {
+  return String(s).replace(INT_WS_LEAD, "").replace(INT_WS_TAIL, "");
+}
+function pySplitWs(s) {
+  return String(s).split(PY_WS_RUN).filter(function (x) { return x !== ""; });
+}
+function pyLower(s) { return String(s).toLowerCase(); }
+function pyCasefold(s) {
+  return String(s)
+    .replace(/ß/g, "ss").replace(/ẞ/g, "ss")
+    .replace(/ﬀ/g, "ff").replace(/ﬁ/g, "fi").replace(/ﬂ/g, "fl")
+    .replace(/ﬃ/g, "ffi").replace(/ﬄ/g, "ffl")
+    .replace(/ﬅ/g, "st").replace(/ﬆ/g, "st")
+    .replace(/ς/g, "σ")
+    .toLowerCase();
+}
+function cmpPy(a, b) {
+  var aa = Array.from(a), bb = Array.from(b);
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var x = aa[i].codePointAt(0), y = bb[i].codePointAt(0);
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return aa.length < bb.length ? -1 : (aa.length > bb.length ? 1 : 0);
+}
+function pySorted(arr) { return arr.slice().sort(cmpPy); }
+function cpLen(s) { return Array.from(s).length; }
+function truncateCp(text, width) {
+  var cps = Array.from(text);
+  if (cps.length <= width) return text;
+  return cps.slice(0, width - 3).join("") + "...";
+}
+function padRightCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s += " "; n++; }
+  return s;
+}
+function padLeftCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s = " " + s; n++; }
+  return s;
+}
+function isPyPrintable(ch) {
+  if (ch === " ") return true;
+  return !/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u.test(ch);
+}
+function hexN(cp, n) {
+  var h = cp.toString(16);
+  while (h.length < n) h = "0" + h;
+  return h;
+}
+function pyRepr(s) {
+  s = String(s);
+  var quote = (s.indexOf("'") >= 0 && s.indexOf('"') < 0) ? '"' : "'";
+  var out = quote;
+  var cps = Array.from(s);
+  for (var i = 0; i < cps.length; i++) {
+    var ch = cps[i], cp = ch.codePointAt(0);
+    if (ch === "\\") out += "\\\\";
+    else if (ch === quote) out += "\\" + quote;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (isPyPrintable(ch)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexN(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexN(cp, 4);
+    else out += "\\U" + hexN(cp, 8);
+  }
+  return out + quote;
+}
+function ndValue(cp) {
+  for (var i = 0; i < ND_STARTS.length; i++) {
+    var start = ND_STARTS[i];
+    if (cp < start) return -1;
+    if (cp <= start + 9) return cp - start;
+  }
+  return -1;
+}
+function pyInt(text) {
+  // Mirrors Python int(str): surrounding whitespace is stripped, an
+  // optional sign, then decimal digits (any Unicode Nd digit) with
+  // single underscores allowed between digits. Returns a BigInt, or
+  // null when Python would raise ValueError.
+  if (text === null || text === undefined) return null;
+  var t = pyStripInt(String(text));
+  if (!t) return null;
+  var sign = 1n;
+  if (t[0] === "+" || t[0] === "-") {
+    if (t[0] === "-") sign = -1n;
+    t = t.slice(1);
+  }
+  if (!t) return null;
+  var cps = Array.from(t);
+  var value = 0n, digits = 0, prevDigit = false;
+  for (var i = 0; i < cps.length; i++) {
+    var ch = cps[i];
+    if (ch === "_") {
+      if (!prevDigit) return null;
+      prevDigit = false;
+      continue;
+    }
+    var v = ndValue(ch.codePointAt(0));
+    if (v < 0) return null;
+    value = value * 10n + BigInt(v);
+    digits++;
+    prevDigit = true;
+  }
+  if (!prevDigit || digits === 0) return null;
+  if (digits > 4300) return null;
+  return sign * value;
+}
+// Timestamps. A parsed value is {micro, y, mo, d}: microseconds since
+// the epoch (the UTC instant) plus the wall-clock date as written,
+// which is what strftime("%Y-%m-%d") in the CLI reports.
+function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function validDate(y, mo, d) {
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1) return false;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  return d <= dim;
+}
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(z) {
+  z += 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var mo = mp < 10 ? mp + 3 : mp - 9;
+  return { y: mo <= 2 ? y + 1 : y, mo: mo, d: d };
+}
+function isoWeek1Monday(y) {
+  var jan4 = daysFromCivil(y, 1, 4);
+  var dow = (((jan4 + 3) % 7) + 7) % 7; // Monday = 0; epoch day 0 was a Thursday
+  return jan4 - dow;
+}
+function isoWeeksInYear(y) {
+  var jan1 = daysFromCivil(y, 1, 1);
+  var dow = (((jan1 + 3) % 7) + 7) % 7;
+  return (dow === 3 || (dow === 2 && isLeap(y))) ? 53 : 52;
+}
+function fracMicro(digits) {
+  if (!digits) return 0;
+  return parseInt((digits + "000000").slice(0, 6), 10);
+}
+function makeTs(y, mo, d, h, mi, s, micro, offsetMicro) {
+  var epochMicro = (BigInt(daysFromCivil(y, mo, d)) * 86400n +
+    BigInt(h * 3600 + mi * 60 + s)) * 1000000n +
+    BigInt(micro) - BigInt(offsetMicro || 0);
+  return { micro: epochMicro, y: y, mo: mo, d: d, h: h, mi: mi, s: s,
+    frac: micro, offsetMicro: offsetMicro || 0 };
+}
+function parseIsoOffset(off) {
+  // Python parses the offset as a timedelta: the components are
+  // summed (so +00:60 is one hour) and the total must be strictly
+  // inside one day. A fraction, when present, counts as
+  // microseconds whatever component it follows, except that
+  // CPython drops the fraction when the whole offset is zero.
+  if (off === "") return 0;
+  var m = /^([+-])(\d{2})(?::(\d{2}))?(?::(\d{2}))?(?:[.,](\d+))?$/.exec(off);
+  if (!m) m = /^([+-])(\d{2})(\d{2})?(\d{2})?(?:[.,](\d+))?$/.exec(off);
+  if (!m) return null;
+  var hh = +m[2];
+  var mm = m[3] === undefined ? 0 : +m[3];
+  var ss = m[4] === undefined ? 0 : +m[4];
+  var whole = hh * 3600 + mm * 60 + ss;
+  var frac = whole === 0 ? 0 : fracMicro(m[5]);
+  var total = (m[1] === "-" ? -1 : 1) * (whole * 1000000 + frac);
+  if (total <= -86400000000 || total >= 86400000000) return null;
+  return total;
+}
+function parseIsoTime(t) {
+  // Mirrors the time part of datetime.fromisoformat: extended format
+  // HH:MM[:SS] or basic format HHMM[SS] or a bare HH, two digits
+  // each, with an optional fraction and an optional UTC offset (one
+  // space may precede the offset).
+  var m, h, mi = 0, s = 0, micro = 0, rest;
+  if ((m = /^(\d{2}):(\d{2})(?::(\d{2}))?(?:[.,](\d+))?(.*)$/.exec(t))) {
+    h = +m[1]; mi = +m[2]; s = m[3] === undefined ? 0 : +m[3];
+    micro = fracMicro(m[4]); rest = m[5];
+  } else if ((m = /^(\d{2})(\d{2})(\d{2})?(?:[.,](\d+))?(.*)$/.exec(t))) {
+    h = +m[1]; mi = +m[2]; s = m[3] === undefined ? 0 : +m[3];
+    micro = fracMicro(m[4]); rest = m[5];
+  } else if ((m = /^(\d{2})(?:[.,](\d+))?(.*)$/.exec(t))) {
+    h = +m[1]; micro = fracMicro(m[2]); rest = m[3];
+  } else return null;
+  var offsetMicro;
+  if (rest === "") offsetMicro = 0;
+  else if (rest[0] === " " && rest.length > 1) offsetMicro = parseIsoOffset(rest.slice(1));
+  else offsetMicro = parseIsoOffset(rest);
+  if (offsetMicro === null) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return { h: h, mi: mi, s: s, micro: micro, offsetMicro: offsetMicro };
+}
+function isoParse(s) {
+  // Mirrors datetime.fromisoformat on Python 3.11 and newer.
+  var m, y, mo, d, rest;
+  if ((m = /^(\d{4})-W(\d{2})(?:-(\d))?/.exec(s))) {
+    var wy = +m[1], wk = +m[2], wd = m[3] === undefined ? 1 : +m[3];
+    if (wk < 1 || wk > isoWeeksInYear(wy) || wd < 1 || wd > 7) return null;
+    var c = civilFromDays(isoWeek1Monday(wy) + (wk - 1) * 7 + (wd - 1));
+    if (c.y < 1 || c.y > 9999) return null;
+    y = c.y; mo = c.mo; d = c.d;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else return null;
+  if (rest === "") return makeTs(y, mo, d, 0, 0, 0, 0, 0);
+  if (rest[0] === "+" || rest[0] === "-") {
+    var off = parseIsoOffset(rest);
+    if (off === null) return null;
+    return makeTs(y, mo, d, 0, 0, 0, 0, off);
+  }
+  var tm = parseIsoTime(rest.slice(1));
+  if (!tm) return null;
+  return makeTs(y, mo, d, tm.h, tm.mi, tm.s, tm.micro, tm.offsetMicro);
+}
+var STRPTIME = [
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hms" },
+  { re: new RegExp("^(\\d{4})-(\\d{1,2})-(\\d{1,2})[" + PY_WS_CLASS + "]+(\\d{1,2}):(\\d{1,2}):(\\d{1,2})$"), kind: "ymd", time: "hms" },
+  { re: new RegExp("^(\\d{4})-(\\d{1,2})-(\\d{1,2})[" + PY_WS_CLASS + "]+(\\d{1,2}):(\\d{1,2})$"), kind: "ymd", time: "hm" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})$/, kind: "ymd", time: "" },
+  { re: new RegExp("^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})[" + PY_WS_CLASS + "]+(\\d{1,2}):(\\d{1,2})$"), kind: "dmy", time: "hm" },
+  { re: new RegExp("^(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})[" + PY_WS_CLASS + "]+(\\d{1,2}):(\\d{1,2})$"), kind: "mdy", time: "hm" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "dmy", time: "" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "mdy", time: "" }
+];
+function tryStrptime(t, spec) {
+  var m = spec.re.exec(t);
+  if (!m) return null;
+  var y, mo, d, h = 0, mi = 0, s = 0;
+  if (spec.kind === "ymd") { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if (spec.kind === "dmy") { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else { mo = +m[1]; d = +m[2]; y = +m[3]; }
+  if (spec.time === "hms") { h = +m[4]; mi = +m[5]; s = +m[6]; }
+  else if (spec.time === "hm") { h = +m[4]; mi = +m[5]; }
+  if (!validDate(y, mo, d)) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return makeTs(y, mo, d, h, mi, s, 0, 0);
+}
+function parseDate(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  if (!t) return null;
+  var cand = t;
+  if (/[Zz]$/.test(cand)) cand = cand.slice(0, -1) + "+00:00";
+  var parsed = isoParse(cand);
+  if (parsed) return parsed;
+  for (var i = 0; i < STRPTIME.length; i++) {
+    parsed = tryStrptime(cand, STRPTIME[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+function wallDate(ts) {
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  return ts.y + "-" + p2(ts.mo) + "-" + p2(ts.d);
+}
+// CSV parsing with CPython csv module semantics (lenient quoting,
+// CR, LF or CRLF row endings, quotes only special at the start of
+// a field, a blank line is an empty row).
+function parseCsvRows(text) {
+  text = String(text);
+  var rows = [], row = [], field = "";
+  var state = 0; // 0 = start of field, 1 = in field, 2 = in quoted field, 3 = quote seen in quoted field
+  var skipLF = false;
+  var touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched) { rows.push([]); row = []; field = ""; return; }
+    endField(); rows.push(row); row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      touched = true;
+      if (ch === '"') state = 3;
+      else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      touched = true;
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") { touched = true; endField(); state = 0; continue; }
+    if (ch === "\r" || ch === "\n") {
+      endRow(); state = 0;
+      if (ch === "\r") skipLF = true;
+      continue;
+    }
+    touched = true;
+    if (state === 0 && ch === '"') { state = 2; continue; }
+    field += ch; state = 1;
+  }
+  if (touched || state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+function pyFloat(text) {
+  // Mirrors Python float(str): surrounding whitespace (the int()
+  // set), an optional sign, then inf, infinity, nan, or a decimal
+  // number with single underscores between digits. Unicode decimal
+  // digits are accepted. Returns null when Python raises ValueError.
+  if (text === null || text === undefined) return null;
+  var t = pyStripInt(String(text));
+  if (!t) return null;
+  var sign = 1;
+  var rest = t;
+  if (rest[0] === "+" || rest[0] === "-") {
+    if (rest[0] === "-") sign = -1;
+    rest = rest.slice(1);
+  }
+  var lowered = pyLower(rest);
+  if (lowered === "inf" || lowered === "infinity") return sign * Infinity;
+  if (lowered === "nan") return NaN;
+  var ascii = "";
+  var cps = Array.from(rest);
+  for (var i = 0; i < cps.length; i++) {
+    var v = ndValue(cps[i].codePointAt(0));
+    ascii += v >= 0 ? String(v) : cps[i];
+  }
+  var digitPart = "[0-9](?:_?[0-9])*";
+  var re = new RegExp("^(?:(?:" + digitPart + ")?\\.(?:" + digitPart +
+    ")?|(?:" + digitPart + "))(?:[eE][+-]?(?:" + digitPart + "))?$");
+  if (!re.test(ascii)) return null;
+  if (!/[0-9]/.test(ascii)) return null;
+  // A bare "." or ".e5" matches the shape above but has no digits
+  // before the exponent; Python rejects those.
+  var mantissa = ascii.split(/[eE]/)[0];
+  if (!/[0-9]/.test(mantissa)) return null;
+  return sign * Number(ascii.replace(/_/g, ""));
+}
+function fmt1(x) {
+  // Mirrors Python "%.1f" % x: round half to even on the exact
+  // binary value, computed with BigInt so ties are exact.
+  if (Number.isNaN(x)) return "nan";
+  if (x === Infinity) return "inf";
+  if (x === -Infinity) return "-inf";
+  var sign = (x < 0 || Object.is(x, -0)) ? "-" : "";
+  var a = Math.abs(x);
+  if (a === 0) return sign + "0.0";
+  var view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0, a);
+  var bits = view.getBigUint64(0);
+  var expBits = Number((bits >> 52n) & 0x7ffn);
+  var frac = bits & ((1n << 52n) - 1n);
+  var mantissa, exponent;
+  if (expBits === 0) {
+    mantissa = frac;
+    exponent = -1074;
+  } else {
+    mantissa = frac | (1n << 52n);
+    exponent = expBits - 1075;
+  }
+  // scaled = a * 10 = mantissa * 10 * 2^exponent, rounded to an
+  // integer with round half to even.
+  var numerator = mantissa * 10n;
+  var rounded;
+  if (exponent >= 0) {
+    rounded = numerator << BigInt(exponent);
+  } else {
+    var denominator = 1n << BigInt(-exponent);
+    var q = numerator / denominator;
+    var r = numerator % denominator;
+    var twice = r * 2n;
+    if (twice > denominator || (twice === denominator && (q & 1n) === 1n)) {
+      q += 1n;
+    }
+    rounded = q;
+  }
+  var digits = rounded.toString();
+  while (digits.length < 2) digits = "0" + digits;
+  return sign + digits.slice(0, -1) + "." + digits.slice(-1);
+}
+function pyRound1(x) {
+  // Mirrors Python round(x, 1) as a float.
+  if (Number.isNaN(x)) return NaN;
+  if (!Number.isFinite(x)) return x;
+  return Number(fmt1(x));
+}
+function F(v) { return { __pyFloat: v }; }
+function pyFloatRepr(v) {
+  // Mirrors Python repr(float), which json.dumps uses: shortest
+  // round-trip digits, scientific notation when the decimal
+  // exponent is below -4 or at least 16.
+  if (Number.isNaN(v)) return "NaN";
+  if (v === Infinity) return "Infinity";
+  if (v === -Infinity) return "-Infinity";
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  var sign = v < 0 ? "-" : "";
+  var s = String(Math.abs(v));
+  var mantissa = s, exp = 0;
+  var eIndex = s.indexOf("e");
+  if (eIndex >= 0) {
+    mantissa = s.slice(0, eIndex);
+    exp = parseInt(s.slice(eIndex + 1), 10);
+  }
+  var dot = mantissa.indexOf(".");
+  var intPart = dot >= 0 ? mantissa.slice(0, dot) : mantissa;
+  var fracPart = dot >= 0 ? mantissa.slice(dot + 1) : "";
+  var digits = intPart + fracPart;
+  var pointPos = intPart.length + exp;
+  var lead = 0;
+  while (lead < digits.length && digits[lead] === "0") lead++;
+  digits = digits.slice(lead);
+  pointPos -= lead;
+  var trail = digits.length;
+  while (trail > 1 && digits[trail - 1] === "0") trail--;
+  digits = digits.slice(0, trail);
+  var decimalExp = pointPos - 1;
+  if (decimalExp < -4 || decimalExp >= 16) {
+    var mant = digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "");
+    var expText = String(Math.abs(decimalExp));
+    while (expText.length < 2) expText = "0" + expText;
+    return sign + mant + "e" + (decimalExp < 0 ? "-" : "+") + expText;
+  }
+  if (pointPos <= 0) {
+    return sign + "0." + "0".repeat(-pointPos) + digits;
+  }
+  if (pointPos >= digits.length) {
+    return sign + digits + "0".repeat(pointPos - digits.length) + ".0";
+  }
+  return sign + digits.slice(0, pointPos) + "." + digits.slice(pointPos);
+}
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null || value === undefined) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "number") return String(value);
+  if (typeof value === "object" && "__pyFloat" in value) {
+    return pyFloatRepr(value.__pyFloat);
+  }
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+function wallDateTime(ts) {
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  return ts.y + "-" + p2(ts.mo) + "-" + p2(ts.d) + " " +
+    p2(ts.h) + ":" + p2(ts.mi);
+}
+function daysBetween(start, end) {
+  return Number(end.micro - start.micro) / 86400000000.0;
+}
+function cellsMap(header, row) {
+  var map = new Map();
+  for (var i = 0; i < header.length; i++) {
+    map.set(header[i], pyStrip(row[i]));
+  }
+  return map;
+}
+function findColumn(header, names) {
+  for (var i = 0; i < names.length; i++) {
+    if (header.indexOf(names[i]) >= 0) return names[i];
+  }
+  return null;
+}
+function csvFatal(text, stripBom) {
+  // Returns {rows} or {error}. A field over the csv module limit
+  // in the header row is the readable-file fatal; the same error
+  // on a later row is reported after the header column checks by
+  // the caller through limitRow, matching the CLI order.
+  var input = String(text);
+  if (stripBom && input.charCodeAt(0) === 0xfeff) input = input.slice(1);
+  var rows = parseCsvRows(input);
+  var limitRow = -1;
+  for (var ri = 0; ri < rows.length; ri++) {
+    for (var fi = 0; fi < rows[ri].length; fi++) {
+      if (cpLen(rows[ri][fi]) > CSV_FIELD_LIMIT) { limitRow = ri; break; }
+    }
+    if (limitRow >= 0) break;
+  }
+  if (limitRow === 0) {
+    return { error: "ERROR: input is not a readable CSV file: " +
+      "field larger than field limit (131072)\n" };
+  }
+  if (!rows.length) {
+    return { error: "ERROR: input is empty, no header row found\n" };
+  }
+  return { rows: rows, limitRow: limitRow };
+}
+var CSV_FIELD_LIMIT = 131072;
+function limitError() {
+  return { error: "ERROR: field larger than field limit (131072)\n" };
+}
+var DEFAULT_STALE_MONTHS = 12n;
+var DEFAULT_WP_VERSION = "7.1";
+var DEFAULT_ALLOW_INACTIVE = 1n;
+var FALSE_VALUES = new Set(["no", "n", "false", "0", "off", "none", ""]);
+var TRUE_VALUES = new Set(["yes", "y", "true", "1", "on"]);
+var WORDPRESS_ORG_SOURCES = new Set(["wordpress.org", "wordpress", "wp.org"]);
+var PREMIUM_SOURCES = new Set(["premium", "custom"]);
+function Finding(theme, rule, severity, message) {
+  return { theme: theme, rule: rule, severity: severity, message: message };
+}
+function findingText(f) {
+  return f.severity.toUpperCase() + " [" + f.rule + "] " + f.theme +
+    ": " + f.message;
+}
+function isPyDigit(ch) {
+  // Python str.isdigit: Unicode decimal digits plus other digit
+  // characters such as superscripts. int() only accepts the
+  // decimal ones, which parseVersion surfaces as a fatal error,
+  // matching the CLI crash on such a version.
+  return /[\p{Nd}\p{No}]/u.test(ch) ||
+    "²³¹¼½¾".indexOf(ch) >= 0;
+}
+function parseVersion(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  if (!t) return null;
+  if (t[0] === "v" || t[0] === "V") t = t.slice(1);
+  var parts = t.split(".");
+  function leadingDigits(part) {
+    var digits = "";
+    var cps = Array.from(part);
+    for (var i = 0; i < cps.length; i++) {
+      if (isPyDigit(cps[i])) digits += cps[i];
+      else break;
+    }
+    return digits;
+  }
+  function digitsToInt(digits) {
+    var ascii = "";
+    var cps = Array.from(digits);
+    for (var i = 0; i < cps.length; i++) {
+      var v = ndValue(cps[i].codePointAt(0));
+      if (v < 0) {
+        throw new Error("invalid literal for int() with base 10: " +
+          pyRepr(digits));
+      }
+      ascii += String(v);
+    }
+    if (ascii.replace(/^0+/, "").length > 4300) {
+      throw new Error("Exceeds the limit (4300 digits) for integer " +
+        "string conversion");
+    }
+    return BigInt(ascii);
+  }
+  var first = leadingDigits(parts[0]);
+  if (!first) return null;
+  var values = [digitsToInt(first)];
+  for (var i = 1; i < parts.length; i++) {
+    var digits = leadingDigits(parts[i]);
+    values.push(digits ? digitsToInt(digits) : 0n);
+  }
+  return values;
+}
+function compareVersions(left, right) {
+  var width = Math.max(left.length, right.length);
+  for (var i = 0; i < width; i++) {
+    var a = i < left.length ? left[i] : 0n;
+    var b = i < right.length ? right[i] : 0n;
+    if (a < b) return -1;
+    if (a > b) return 1;
+  }
+  return 0;
+}
+function versionText(version) {
+  return version.map(function (part) { return String(part); }).join(".");
+}
+function parseFlag(text) {
+  if (text === null || text === undefined) return [false, true];
+  var lowered = pyLower(pyStrip(String(text)));
+  if (TRUE_VALUES.has(lowered)) return [true, true];
+  if (FALSE_VALUES.has(lowered)) return [false, true];
+  return [false, false];
+}
+function parseInstalls(text) {
+  if (text === null || text === undefined) return [null, true];
+  var t = pyStrip(String(text)).replace(/,/g, "");
+  if (!t) return [null, true];
+  var value = pyInt(t);
+  if (value === null) return [null, false];
+  if (value < 0n) return [null, false];
+  return [value, true];
+}
+function parseSource(text) {
+  if (text === null || text === undefined) return ["wordpress.org", true];
+  var lowered = pyLower(pyStrip(String(text)));
+  if (!lowered || WORDPRESS_ORG_SOURCES.has(lowered)) {
+    return ["wordpress.org", true];
+  }
+  if (PREMIUM_SOURCES.has(lowered)) return [lowered, true];
+  return ["wordpress.org", false];
+}
+function subtractMonths(moment, months) {
+  // Calendar months on the wall-clock fields, day clamped to the
+  // end of the target month, time and offset preserved.
+  var totalMonths = BigInt(moment.y) * 12n + BigInt(moment.mo - 1) - months;
+  var year = totalMonths / 12n;
+  var monthIndex = totalMonths % 12n;
+  if (monthIndex < 0n) { monthIndex += 12n; year -= 1n; }
+  if (year < 1n || year > 9999n) {
+    throw new Error("year " + year + " is out of range");
+  }
+  var y = Number(year), mo = Number(monthIndex) + 1;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  var day = Math.min(moment.d, dim);
+  return makeTs(y, mo, day, moment.h, moment.mi, moment.s,
+    moment.frac, moment.offsetMicro);
+}
+function normalizeSlug(slug) {
+  return pySplitWs(pyCasefold(pyStrip(slug))).join(" ");
+}
+function isFallbackSlug(slug) {
+  return pyCasefold(pyStrip(slug)).indexOf("twenty") === 0;
+}
+function parseCsv(text) {
+  var parsed = csvFatal(text, true);
+  if (parsed.error) return parsed;
+  var rows = parsed.rows;
+  var header = rows[0].map(function (name) {
+    return pyStrip(name).replace(/^\uFEFF+/, "");
+  });
+  var slugColumn = findColumn(header, ["slug", "theme_slug"]);
+  if (slugColumn === null) {
+    return { error: "ERROR: input has no slug column (header is: " +
+      header.join(", ") + ")\n" };
+  }
+  if (parsed.limitRow > 0) return limitError();
+  var nameColumn = findColumn(header, ["theme_name", "theme", "name"]);
+  var versionColumn = findColumn(header, ["version", "current_version"]);
+  var latestColumn = findColumn(header,
+    ["latest_version", "latest", "newest_version"]);
+  var activeColumn = findColumn(header, ["active", "active_flag", "is_active"]);
+  var parentColumn = findColumn(header,
+    ["parent_slug", "parent", "parent_theme"]);
+  var updatedColumn = findColumn(header,
+    ["last_updated", "last_updated_date", "updated", "last_modified",
+     "modified", "updated_date"]);
+  var installsColumn = findColumn(header,
+    ["active_installs", "installs", "active_install_count"]);
+  var requiresColumn = findColumn(header,
+    ["requires_wp", "requires_wordpress", "requires_wp_version",
+     "requires"]);
+  var testedColumn = findColumn(header,
+    ["tested_up_to", "tested_up_to_wp", "tested",
+     "tested_up_to_wp_version"]);
+  var authorColumn = findColumn(header, ["author"]);
+  var sourceColumn = findColumn(header, ["source", "theme_source"]);
+  var customColumn = findColumn(header,
+    ["customizations", "customizations_flag", "has_customizations",
+     "customized"]);
+  var findings = [];
+  var themes = [];
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i], lineNumber = i + 1;
+    if (!row.length || row.every(function (c) { return pyStrip(c) === ""; })) {
+      continue;
+    }
+    if (row.length !== header.length) {
+      findings.push(Finding("row " + lineNumber, "malformed-row", "error",
+        "row has " + row.length + " fields but the header has " +
+        header.length + ", so the row was skipped"));
+      continue;
+    }
+    var cells = cellsMap(header, row);
+    var slug = cells.get(slugColumn);
+    if (!slug) {
+      findings.push(Finding("row " + lineNumber, "missing-theme-slug",
+        "error", "row has no theme slug, so it was skipped"));
+      continue;
+    }
+    var name = nameColumn ? cells.get(nameColumn) : slug;
+    var theme = {
+      name: name, slug: slug, version: null, latest_version: null,
+      active: false,
+      parent_slug: parentColumn ? cells.get(parentColumn) : "",
+      last_updated: null, active_installs: null, requires_wp: null,
+      tested_up_to: null,
+      author: authorColumn ? cells.get(authorColumn) : "",
+      source: "wordpress.org", customizations: false,
+      version_invalid: false, latest_invalid: false,
+      requires_invalid: false, tested_invalid: false, line: lineNumber
+    };
+    if (nameColumn !== null && !name) {
+      findings.push(Finding(slug, "missing-theme-name", "error",
+        "theme " + slug + " has no theme name recorded, so the slug " +
+        "is used as its display name"));
+    }
+    if (versionColumn !== null) {
+      var rawVersion = cells.get(versionColumn);
+      if (!rawVersion) {
+        theme.version_invalid = true;
+        findings.push(Finding(slug, "invalid-version", "error",
+          "version is blank, so the update check was skipped for " +
+          "this theme"));
+      } else {
+        var parsedVersion = parseVersion(rawVersion);
+        if (parsedVersion === null) {
+          theme.version_invalid = true;
+          findings.push(Finding(slug, "invalid-version", "error",
+            "version " + pyRepr(rawVersion) + " is not a readable " +
+            "version number, so the update check was skipped for " +
+            "this theme"));
+        } else {
+          theme.version = parsedVersion;
+        }
+      }
+    }
+    if (latestColumn !== null) {
+      var rawLatest = cells.get(latestColumn);
+      if (rawLatest) {
+        var parsedLatest = parseVersion(rawLatest);
+        if (parsedLatest === null) {
+          theme.latest_invalid = true;
+          findings.push(Finding(slug, "invalid-version", "error",
+            "latest version " + pyRepr(rawLatest) + " is not a " +
+            "readable version number, so the update check was " +
+            "skipped for this theme"));
+        } else {
+          theme.latest_version = parsedLatest;
+        }
+      }
+    }
+    if (activeColumn !== null) {
+      var activeResult = parseFlag(cells.get(activeColumn));
+      if (!activeResult[1]) {
+        findings.push(Finding(slug, "invalid-active", "error",
+          "active " + pyRepr(cells.get(activeColumn)) + " is not a " +
+          "readable yes or no value, so the theme was treated as " +
+          "not active"));
+      } else {
+        theme.active = activeResult[0];
+      }
+    }
+    if (updatedColumn !== null) {
+      var rawUpdated = cells.get(updatedColumn);
+      if (rawUpdated) {
+        var parsedUpdated = parseDate(rawUpdated);
+        if (parsedUpdated === null) {
+          findings.push(Finding(slug, "invalid-date", "error",
+            "last_updated " + pyRepr(rawUpdated) +
+            " is not a readable date"));
+        } else {
+          theme.last_updated = parsedUpdated;
+        }
+      }
+    }
+    if (installsColumn !== null) {
+      var installsResult = parseInstalls(cells.get(installsColumn));
+      if (!installsResult[1]) {
+        findings.push(Finding(slug, "invalid-installs", "error",
+          "active_installs " + pyRepr(cells.get(installsColumn)) +
+          " is not a valid non-negative whole number, so the " +
+          "installs count is unknown for this theme"));
+      } else {
+        theme.active_installs = installsResult[0];
+      }
+    }
+    [[requiresColumn, "requires_wp", "requires_wp"],
+     [testedColumn, "tested_up_to", "tested_up_to"]].forEach(function (entry) {
+      var column = entry[0], key = entry[1], label = entry[2];
+      if (column === null) return;
+      var raw = cells.get(column);
+      if (!raw) return;
+      var value = parseVersion(raw);
+      if (value === null) {
+        theme[key + "_invalid"] = true;
+        findings.push(Finding(slug, "invalid-version", "error",
+          label + " " + pyRepr(raw) + " is not a readable version " +
+          "number, so that check was skipped for this theme"));
+      } else {
+        theme[key] = value;
+      }
+    });
+    if (sourceColumn !== null) {
+      var sourceResult = parseSource(cells.get(sourceColumn));
+      if (!sourceResult[1]) {
+        findings.push(Finding(slug, "invalid-source", "error",
+          "source " + pyRepr(cells.get(sourceColumn)) + " is not " +
+          "wordpress.org, premium, or custom, so the theme was " +
+          "treated as wordpress.org"));
+      }
+      theme.source = sourceResult[0];
+    }
+    if (customColumn !== null) {
+      var customResult = parseFlag(cells.get(customColumn));
+      if (!customResult[1]) {
+        findings.push(Finding(slug, "invalid-customizations", "error",
+          "customizations " + pyRepr(cells.get(customColumn)) +
+          " is not a readable yes or no value, so the theme was " +
+          "treated as having no customizations"));
+      } else {
+        theme.customizations = customResult[0];
+      }
+    }
+    themes.push(theme);
+  }
+  return { themes: themes, findings: findings };
+}
+function checkDuplicates(themes) {
+  var findings = [];
+  var seen = new Map();
+  themes.forEach(function (theme) {
+    var normalized = normalizeSlug(theme.slug);
+    if (seen.has(normalized)) {
+      findings.push(Finding(theme.slug, "duplicate-slug", "error",
+        "theme slug " + pyRepr(theme.slug) + " is already used by " +
+        "theme " + seen.get(normalized) + ", so the two rows are " +
+        "the same theme recorded twice"));
+    } else {
+      seen.set(normalized, theme.slug);
+    }
+  });
+  return findings;
+}
+function updatedKey(item) {
+  if (item.last_updated === null) return [1, 0.0, item.slug];
+  return [0, -Number(item.last_updated.micro) / 1000000.0, item.slug];
+}
+function compareUpdatedKey(a, b) {
+  var ka = updatedKey(a), kb = updatedKey(b);
+  if (ka[0] !== kb[0]) return ka[0] - kb[0];
+  if (ka[1] !== kb[1]) return ka[1] < kb[1] ? -1 : 1;
+  return cmpPy(ka[2], kb[2]);
+}
+function exemptSlugs(themes) {
+  var exempt = new Set();
+  var activeSlugs = new Set();
+  themes.forEach(function (theme) {
+    if (theme.active) {
+      activeSlugs.add(theme.slug);
+      exempt.add(theme.slug);
+      if (theme.parent_slug) exempt.add(theme.parent_slug);
+    }
+  });
+  var fallbacks = themes.filter(function (theme) {
+    return isFallbackSlug(theme.slug) && !activeSlugs.has(theme.slug);
+  });
+  if (fallbacks.length) {
+    fallbacks.sort(compareUpdatedKey);
+    exempt.add(fallbacks[0].slug);
+  }
+  return exempt;
+}
+function audit(themes, asOf, staleMonths, wpVersion, allowInactive) {
+  var findings = [];
+  var exempt = exemptSlugs(themes);
+  var installedSlugs = new Set(themes.map(function (t) {
+    return normalizeSlug(t.slug);
+  }));
+  var inactive = themes.filter(function (theme) {
+    return !theme.active && !exempt.has(theme.slug);
+  });
+  if (BigInt(inactive.length) > allowInactive) {
+    var allowed = inactive.slice().sort(compareUpdatedKey)
+      .slice(0, allowInactive > BigInt(inactive.length)
+        ? inactive.length : Number(allowInactive));
+    var allowedSet = new Set(allowed);
+    inactive.forEach(function (theme) {
+      if (allowedSet.has(theme)) return;
+      var message = "theme " + theme.slug + " is installed but not " +
+        "active, so it should be removed from the server";
+      if (theme.customizations) {
+        message += "; it has customizations recorded, so export " +
+          "them before deleting";
+      }
+      findings.push(Finding(theme.slug, "inactive-theme", "error", message));
+    });
+  }
+  var staleCutoff = subtractMonths(asOf, staleMonths);
+  themes.forEach(function (theme) {
+    var slug = theme.slug;
+    var updated = theme.last_updated;
+    if (updated !== null && updated.micro < staleCutoff.micro) {
+      var age = daysBetween(updated, asOf);
+      if (PREMIUM_SOURCES.has(theme.source)) {
+        findings.push(Finding(slug, "premium-no-update-source", "warning",
+          "premium or custom theme last updated " + wallDate(updated) +
+          ", " + fmt1(age) + " days ago, more than " + staleMonths +
+          " months ago, and it has no wordpress.org update source, " +
+          "so no update channel will ever offer a newer version"));
+      } else {
+        findings.push(Finding(slug, "stale-theme", "warning",
+          "theme last updated " + wallDate(updated) + ", " + fmt1(age) +
+          " days ago, more than " + staleMonths + " months ago, so " +
+          "it may be abandoned"));
+      }
+    }
+    if (theme.version !== null && theme.latest_version !== null &&
+        compareVersions(theme.version, theme.latest_version) < 0) {
+      findings.push(Finding(slug, "update-available", "warning",
+        "theme version " + versionText(theme.version) +
+        " is behind latest version " + versionText(theme.latest_version) +
+        ", so an update is available"));
+    }
+    if (theme.parent_slug &&
+        !installedSlugs.has(normalizeSlug(theme.parent_slug))) {
+      findings.push(Finding(slug, "missing-parent", "error",
+        "child theme needs parent theme " + theme.parent_slug +
+        ", which is not installed, so the child theme cannot load"));
+    }
+    if (theme.active && theme.tested_up_to !== null &&
+        compareVersions(theme.tested_up_to, wpVersion) < 0) {
+      findings.push(Finding(slug, "tested-up-to-lag", "warning",
+        "active theme is tested up to WordPress " +
+        versionText(theme.tested_up_to) +
+        ", behind the installed WordPress " + versionText(wpVersion) +
+        ", so it may not work correctly on this version"));
+    }
+    if (theme.requires_wp !== null &&
+        compareVersions(theme.requires_wp, wpVersion) > 0) {
+      findings.push(Finding(slug, "requires-newer-wp", "error",
+        "theme requires WordPress " + versionText(theme.requires_wp) +
+        ", newer than the installed WordPress " + versionText(wpVersion) +
+        ", so it cannot run correctly"));
+    }
+  });
+  if (!themes.some(function (theme) { return isFallbackSlug(theme.slug); })) {
+    findings.push(Finding("inventory", "no-fallback-theme", "error",
+      "no default Twenty theme is installed, so there is no " +
+      "fallback theme if the active theme breaks"));
+  }
+  return findings.concat(checkDuplicates(themes));
+}
+function themeRiskTable(themes, findings) {
+  var counts = new Map();
+  findings.forEach(function (item) {
+    var key = normalizeSlug(item.theme);
+    var pair = counts.get(key) || [0, 0];
+    if (item.severity === "error") pair[0] += 1;
+    else pair[1] += 1;
+    counts.set(key, pair);
+  });
+  var rows = [];
+  var seen = new Set();
+  themes.forEach(function (theme) {
+    var normalized = normalizeSlug(theme.slug);
+    if (seen.has(normalized)) return;
+    seen.add(normalized);
+    var pair = counts.get(normalized) || [0, 0];
+    var risk = pair[0] > 0 ? "high" : (pair[1] > 0 ? "medium" : "clean");
+    rows.push({
+      theme: theme.name || theme.slug,
+      slug: theme.slug,
+      version: theme.version,
+      active: theme.active,
+      last_updated: theme.last_updated,
+      errors: pair[0],
+      warnings: pair[1],
+      findings: pair[0] + pair[1],
+      risk: risk
+    });
+  });
+  rows.sort(function (a, b) {
+    if (a.errors !== b.errors) return b.errors - a.errors;
+    if (a.warnings !== b.warnings) return b.warnings - a.warnings;
+    return cmpPy(pyCasefold(a.slug), pyCasefold(b.slug));
+  });
+  return rows;
+}
+function summarize(themes, findings) {
+  var errors = findings.filter(function (f) { return f.severity === "error"; }).length;
+  var warnings = findings.filter(function (f) { return f.severity === "warning"; }).length;
+  var active = themes.filter(function (t) { return t.active; });
+  var inactive = themes.filter(function (t) { return !t.active; });
+  var installedSlugs = new Set(themes.map(function (t) {
+    return normalizeSlug(t.slug);
+  }));
+  var parentSlugs = new Set(themes.filter(function (t) {
+    return t.parent_slug;
+  }).map(function (t) { return normalizeSlug(t.parent_slug); }));
+  var parents = 0;
+  parentSlugs.forEach(function (slug) {
+    if (installedSlugs.has(slug)) parents += 1;
+  });
+  var children = themes.filter(function (t) { return t.parent_slug; }).length;
+  var fallbacks = themes.filter(function (t) {
+    return isFallbackSlug(t.slug);
+  }).length;
+  var badDataRules = new Set(["malformed-row", "missing-theme-slug",
+    "missing-theme-name", "invalid-version", "invalid-date",
+    "invalid-active", "invalid-installs", "invalid-source",
+    "invalid-customizations"]);
+  function countRule(rule) {
+    return findings.filter(function (f) { return f.rule === rule; }).length;
+  }
+  return {
+    themes: themes.length,
+    findings: findings.length,
+    errors: errors,
+    warnings: warnings,
+    active: active.length,
+    inactive: inactive.length,
+    parents: parents,
+    children: children,
+    fallback_themes: fallbacks,
+    inactive_themes: countRule("inactive-theme"),
+    stale_themes: countRule("stale-theme"),
+    updates_available: countRule("update-available"),
+    missing_parents: countRule("missing-parent"),
+    tested_up_to_lag: countRule("tested-up-to-lag"),
+    requires_newer_wp: countRule("requires-newer-wp"),
+    premium_no_update_source: countRule("premium-no-update-source"),
+    duplicate_slugs: countRule("duplicate-slug"),
+    no_fallback_theme: countRule("no-fallback-theme"),
+    bad_data: findings.filter(function (f) {
+      return badDataRules.has(f.rule);
+    }).length,
+    theme_table: themeRiskTable(themes, findings)
+  };
+}
+function renderText(themes, findings, summary) {
+  var lines = findings.map(findingText);
+  lines.push("");
+  lines.push("Themes: " + summary.themes + ", findings: " +
+    summary.findings + ", errors: " + summary.errors + ", warnings: " +
+    summary.warnings);
+  lines.push("Active: " + summary.active + ", inactive: " +
+    summary.inactive + ", parents: " + summary.parents + ", children: " +
+    summary.children + ", fallback themes: " + summary.fallback_themes);
+  lines.push("Inactive themes: " + summary.inactive_themes +
+    ", stale themes: " + summary.stale_themes + ", updates available: " +
+    summary.updates_available + ", missing parents: " +
+    summary.missing_parents + ", tested-up-to lag: " +
+    summary.tested_up_to_lag + ", requires newer WP: " +
+    summary.requires_newer_wp + ", premium no update source: " +
+    summary.premium_no_update_source + ", duplicate slugs: " +
+    summary.duplicate_slugs + ", no fallback theme: " +
+    summary.no_fallback_theme + ", bad data: " + summary.bad_data);
+  lines.push("");
+  lines.push("Theme risk table:");
+  lines.push(padRightCp("theme", 26) + " " + padLeftCp("version", 9) +
+    " " + padLeftCp("active", 6) + " " + padLeftCp("updated", 12) +
+    " " + padLeftCp("findings", 8) + " " + padLeftCp("risk", 6));
+  summary.theme_table.forEach(function (row) {
+    var version = row.version !== null
+      ? versionText(row.version) : "(unknown)";
+    var updated = row.last_updated !== null
+      ? wallDate(row.last_updated) : "(unknown)";
+    lines.push(padRightCp(truncateCp(row.theme, 26), 26) + " " +
+      padLeftCp(truncateCp(version, 9), 9) + " " +
+      padLeftCp(row.active ? "yes" : "no", 6) + " " +
+      padLeftCp(updated, 12) + " " +
+      padLeftCp(String(row.findings), 8) + " " +
+      padLeftCp(row.risk, 6));
+  });
+  if (summary.findings === 0) {
+    lines.push("");
+    lines.push("All themes clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function renderJson(themes, findings, summary) {
+  var report = {};
+  Object.keys(summary).forEach(function (key) { report[key] = summary[key]; });
+  report.theme_table = summary.theme_table.map(function (row) {
+    return {
+      theme: row.theme,
+      slug: row.slug,
+      version: row.version !== null ? versionText(row.version) : null,
+      active: row.active,
+      last_updated: row.last_updated !== null
+        ? wallDate(row.last_updated) : null,
+      errors: row.errors,
+      warnings: row.warnings,
+      findings: row.findings,
+      risk: row.risk
+    };
+  });
+  report.findings = findings.map(function (f) {
+    return { theme: f.theme, rule: f.rule, severity: f.severity,
+      message: f.message };
+  });
+  return pyJson(report, 0) + "\n";
+}
+function parseIntArgOption(v, defVal, flagName) {
+  if (v === undefined || v === null || v === "") return { value: defVal };
+  var raw = String(v);
+  var parsed = pyInt(raw);
+  if (parsed === null) {
+    return { error: "ERROR: argument " + flagName + ": " + pyRepr(raw) +
+      " is not a valid whole number\n" };
+  }
+  if (parsed < 0n) {
+    return { error: "ERROR: argument " + flagName +
+      ": value must be at least 0\n" };
+  }
+  return { value: parsed };
+}
+window.runTool = function (csvText, options) {
+  options = options || {};
+  try {
+    var staleMonths = parseIntArgOption(options.staleMonths,
+      DEFAULT_STALE_MONTHS, "--stale-months");
+    if (staleMonths.error) return staleMonths.error;
+    var wpVersion;
+    if (options.wpVersion === undefined || options.wpVersion === null ||
+        options.wpVersion === "") {
+      wpVersion = parseVersion(DEFAULT_WP_VERSION);
+    } else {
+      wpVersion = parseVersion(String(options.wpVersion));
+      if (wpVersion === null) {
+        return "ERROR: argument --wp-version: " +
+          pyRepr(String(options.wpVersion)) +
+          " is not a valid version number\n";
+      }
+    }
+    var allowInactive = parseIntArgOption(options.allowInactive,
+      DEFAULT_ALLOW_INACTIVE, "--allow-inactive");
+    if (allowInactive.error) return allowInactive.error;
+    var asOf;
+    if (options.asOf === undefined || options.asOf === null ||
+        options.asOf === "") {
+      var now = new Date();
+      asOf = { micro: BigInt(Date.now()) * 1000n,
+        y: now.getUTCFullYear(), mo: now.getUTCMonth() + 1,
+        d: now.getUTCDate(), h: now.getUTCHours(),
+        mi: now.getUTCMinutes(), s: now.getUTCSeconds(),
+        frac: 0, offsetMicro: 0 };
+    } else {
+      asOf = parseDate(String(options.asOf));
+      if (asOf === null) {
+        return "ERROR: --as-of " + pyRepr(String(options.asOf)) +
+          " is not a readable date\n";
+      }
+    }
+    var parsed = parseCsv(csvText || "");
+    if (parsed.error) return parsed.error;
+    var findings = parsed.findings.concat(audit(parsed.themes, asOf,
+      staleMonths.value, wpVersion, allowInactive.value));
+    var summary = summarize(parsed.themes, findings);
+    if (options.json) return renderJson(parsed.themes, findings, summary);
+    return renderText(parsed.themes, findings, summary);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+</script>
+<script>
+var SAMPLE = "theme_name,slug,version,latest_version,active,parent_slug,last_updated,active_installs,requires_wp,tested_up_to,author,source,customizations\nAstra Child,astra-child,1.4.2,1.4.2,yes,astra,2026-11-28,120000,6.5,7.0,Astra,wordpress.org,no\nAstra,astra,4.9.0,4.9.0,no,,2026-11-15,1000000,6.2,7.1,Brainstorm Force,wordpress.org,no\nTwenty Twenty-Five,twentytwentyfive,1.2,1.2,no,,2026-11-10,500000,6.7,7.1,WordPress.org,wordpress.org,no\nTwenty Twenty-Four,twentytwentyfour,1.3,1.3,no,,2025-06-01,400000,6.5,7.0,WordPress.org,wordpress.org,no\nHello Elementor,hello-elementor,3.0.1,3.1.0,no,,2024-03-01,900000,6.0,6.8,Elementor,wordpress.org,no\nDivi,divi,4.25.0,4.25.0,no,,2024-01-15,800000,6.0,6.5,Elegant Themes,premium,no\nAvada,avada,7.11.0,7.11.0,no,,2026-11-20,600000,6.2,7.0,ThemeFusion,premium,no\nOceanWP,oceanwp,3.5.0,3.6.1,no,,2026-10-01,700000,6.0,6.9,OceanWP,wordpress.org,no\nGeneratePress,generatepress,3.4.0,3.4.0,no,,2025-05-20,500000,6.0,6.9,Edge Network,wordpress.org,no\nStorefront,storefront,4.6.0,4.6.0,no,,2023-11-01,300000,6.0,6.5,Automattic,wordpress.org,no\nFlatsome,flatsome,3.18.0,3.18.0,no,,2024-06-15,200000,6.0,6.7,UX-themes,premium,no\nEnfold,enfold,6.0.0,6.0.0,no,,2024-02-10,150000,6.0,6.6,Kriesi,custom,yes\nNeve,neve,3.8.0,3.8.0,no,,2026-11-01,400000,6.0,7.1,ThemeIsle,wordpress.org,no\nWoodMart,woodmart,7.4.0,7.4.0,no,,2026-11-25,250000,7.2,7.1,XTemos,premium,no\nKadence,kadence,1.2.0,1.3.0,no,,2026-11-12,350000,6.0,7.1,Kadence WP,wordpress.org,no\nBlocksy,blocksy,2.0.0,2.0.0,no,blocksy-parent,2026-10-20,300000,6.0,7.0,Creative Themes,wordpress.org,no\nOceanWP Pro,OceanWP,3.5.0,3.5.0,no,,2026-10-01,1000,6.0,6.9,OceanWP,wordpress.org,no\nSydney,sydney,2.0.0,2.0.0,no,,2025-12-06,100000,6.0,7.0,aThemes,wordpress.org,no\nCustomizr,customizr,4.4.0,4.4.0,no,,2025-12-05,80000,6.0,6.9,Press Customizr,wordpress.org,no\nHestia,hestia,3.1.0,3.1.0,no,,2026-11-05,200000,6.0,7.1,ThemeIsle,wordpress.org,no\nZakra,zakra,2.1.0,,no,,2026-11-08,150000,6.0,7.1,ThemeGrill,wordpress.org,no\nColorMag,colormag,3.0.0,3.0.0,no,,,120000,6.0,7.1,ThemeGrill,wordpress.org,no\nBad Version,bad-version,banana,1.0.0,no,,2026-11-01,1000,6.0,7.1,Someone,wordpress.org,no\nBad Date,bad-date,1.0.0,1.0.0,no,,not-a-date,1000,6.0,7.1,Someone,wordpress.org,no\nWeird Active,weird-active,1.0.0,1.0.0,maybe,,2026-11-01,1000,6.0,7.1,Someone,wordpress.org,no\nBad Source,bad-source,1.0.0,1.0.0,no,,2026-11-01,1000,6.0,7.1,Someone,marketplace,no\nshort_row,1.0.0,no\nNo Slug,,1.0.0,1.0.0,no,,2026-11-01,1000,6.0,7.1,Someone,wordpress.org,no\n,noname-theme,1.0.0,1.0.0,no,,2026-11-01,1000,6.0,7.1,Someone,wordpress.org,no\nBad Installs,bad-installs,1.0.0,1.0.0,no,,2026-11-01,many,6.0,7.1,Someone,wordpress.org,no\nExact WP,exact-wp,1.0.0,1.0.0,no,,2026-11-01,1000,7.1,7.1,Someone,wordpress.org,no\nBad Customizations,bad-custom,1.0.0,1.0.0,no,,2026-11-01,1000,6.0,7.1,Someone,wordpress.org,perhaps\nAstra Child Two,astra-child-two,1.0.0,1.0.0,no,astra,2026-11-02,5000,6.0,7.1,Astra,wordpress.org,no\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var lastReport = "";
+function readFileInto(el, input) {
+  input.addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () { el.value = String(reader.result || ""); };
+    reader.readAsText(f);
+  });
+}
+readFileInto(inputEl, document.getElementById("file"));
+function runNow() {
+  var options = {
+    staleMonths: document.getElementById("opt-stale").value,
+    wpVersion: document.getElementById("opt-wp").value,
+    allowInactive: document.getElementById("opt-allow").value,
+    asOf: document.getElementById("opt-asof").value,
+    json: formatEl.value === "json"
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+document.getElementById("sample").addEventListener("click", function () {
+  inputEl.value = SAMPLE;
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "wp-theme-report.json" : "wp-theme-report.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+inputEl.value = SAMPLE;
+runNow();
+</script>
+</body>
+</html>
