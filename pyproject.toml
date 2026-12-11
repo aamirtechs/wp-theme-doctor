@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wp-theme-doctor"
+version = "1.0.0"
+description = "Audit a WordPress theme inventory CSV export for inactive themes, stale themes, available updates, missing parent themes, a lagging tested up to version, a missing fallback theme, duplicate slugs, themes requiring a newer WordPress, and premium or custom themes with no update source"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+wp-theme-doctor = "wp_theme_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["wp_theme_doctor"]

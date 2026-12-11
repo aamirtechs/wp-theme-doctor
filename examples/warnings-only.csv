@@ -1,0 +1,4 @@
+theme_name,slug,version,latest_version,active,parent_slug,last_updated,active_installs,requires_wp,tested_up_to,author,source,customizations
+Astra Child,astra-child,1.4.0,1.4.2,yes,astra,2025-05-20,120000,6.5,7.0,Astra,wordpress.org,no
+Astra,astra,4.9.0,4.9.0,no,,2026-11-15,1000000,6.2,7.1,Brainstorm Force,wordpress.org,no
+Twenty Twenty-Five,twentytwentyfive,1.2,1.2,no,,2026-11-10,500000,6.7,7.1,WordPress.org,wordpress.org,no
