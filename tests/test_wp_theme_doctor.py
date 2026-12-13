@@ -745,6 +745,18 @@ class TestSummarize(unittest.TestCase):
 class TestSampleFiles(unittest.TestCase):
     """The shipped examples produce their documented counts."""
 
+    def test_sources_in_text_and_json(self):
+        args = [SAMPLE_PATH, "--as-of", "2026-12-06"]
+        _, text = run_cli(args)
+        _, raw = run_cli(args + ["--json"])
+        expected = [("wordpress.org", 26, 1, 25, 41),
+                    ("premium", 4, 0, 4, 6), ("custom", 1, 0, 1, 2)]
+        keys = ["source", "themes", "active", "inactive", "findings"]
+        self.assertEqual(json.loads(raw)["by_source"],
+                         [dict(zip(keys, row)) for row in expected])
+        for row in expected:
+            self.assertIn(" ".join(map(str, row)), " ".join(text.split()))
+
     def test_sample_file_counts(self):
         code, out = run_cli([SAMPLE_PATH, "--as-of", "2026-12-06"])
         self.assertEqual(code, 0)
