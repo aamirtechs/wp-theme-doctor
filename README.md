@@ -336,6 +336,7 @@ cat themes.csv | python3 wp_theme_doctor.py
 | `csv_file` | stdin | CSV file to audit, or `-` to read stdin |
 | `--stale-months` | 12 | A theme not updated in more than this many months is a warning |
 | `--wp-version` | 7.1 | Installed WordPress version, for the tested up to and requires checks |
+| `--sort` | `findings` | Order only the risk table by `findings`, `updated` (oldest first, unknown last), or `name` (case-insensitive) |
 | `--allow-inactive` | 1 | Inactive themes allowed beyond the active theme, its parent, and one default fallback theme |
 | `--as-of` | now | Date to compare last updated dates against |
 | `--json` | off | Emit JSON instead of text |

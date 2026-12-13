@@ -745,6 +745,34 @@ class TestSummarize(unittest.TestCase):
 class TestSampleFiles(unittest.TestCase):
     """The shipped examples produce their documented counts."""
 
+    def test_sort_changes_only_risk_table_order(self):
+        args = [SAMPLE_PATH, "--as-of", "2026-12-06", "--json"]
+        default = run_cli(args)
+        self.assertEqual(default, run_cli(args + ["--sort", "findings"]))
+        original = json.loads(default[1])
+        rows = original.pop("theme_table")
+        self.assertEqual(rows[0]["slug"], "oceanwp")
+        for mode, first in (("updated", "storefront"), ("name", "astra")):
+            with self.subTest(mode=mode):
+                code, out = run_cli(args + ["--sort", mode])
+                self.assertEqual(code, 0)
+                report = json.loads(out)
+                table = report.pop("theme_table")
+                self.assertEqual(report, original)
+                self.assertCountEqual(table, rows)
+                self.assertEqual(table[0]["slug"], first)
+                if mode == "updated":
+                    keys = [r["last_updated"] or "unknown" for r in table]
+                    self.assertIsNone(table[-1]["last_updated"])
+                else:
+                    keys = [r["theme"].casefold() for r in table]
+                self.assertEqual(keys, sorted(keys))
+
+    def test_invalid_sort(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+            run_cli([SAMPLE_PATH, "--sort", "invalid"])
+        self.assertEqual(exc.exception.code, 2)
+
     def test_sample_file_counts(self):
         code, out = run_cli([SAMPLE_PATH, "--as-of", "2026-12-06"])
         self.assertEqual(code, 0)

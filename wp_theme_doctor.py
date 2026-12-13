@@ -1002,6 +1002,10 @@ def build_parser():
                         help="date to compare last updated dates "
                         "against, for example 2026-12-06 "
                         "(default: now)")
+    parser.add_argument("--sort", choices=("findings", "updated", "name"),
+                        default="findings",
+                        help="Order the risk table by findings (default), "
+                             "oldest update first (unknown last), or name.")
     parser.add_argument("--json", action="store_true",
                         help="emit JSON instead of text")
     parser.add_argument("--check", action="store_true",
@@ -1051,6 +1055,11 @@ def main(argv=None):
                            allow_inactive=args.allow_inactive)
     findings.extend(audit_findings)
     summary = summarize(themes, findings, as_of, args.wp_version)
+    if args.sort == "updated":
+        summary["theme_table"].sort(
+            key=lambda row: (row["last_updated"] is None, row["last_updated"]))
+    elif args.sort == "name":
+        summary["theme_table"].sort(key=lambda row: row["theme"].casefold())
     if args.json:
         report = render_json(themes, findings, summary)
     else:
