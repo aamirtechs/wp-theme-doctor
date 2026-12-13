@@ -905,6 +905,18 @@ class TestCli(unittest.TestCase):
             wtd.main([CLEAN_PATH, "--wp-version", "banana"])
         self.assertEqual(caught.exception.code, 2)
 
+    def test_stale_window_before_year_one_exits_two(self):
+        args = [CLEAN_PATH, "--as-of", "2026-01-01", "--stale-months"]
+        self.assertEqual(run_cli(args + ["24300"])[0], 0)
+        for months in ("24301", "99999"):
+            with self.subTest(months=months):
+                error = io.StringIO()
+                with redirect_stderr(error):
+                    code, out = run_cli(args + [months])
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--stale-months", error.getvalue())
+
     def test_negative_stale_months_exits_two(self):
         with self.assertRaises(SystemExit) as caught:
             wtd.main([CLEAN_PATH, "--stale-months", "-1"])
