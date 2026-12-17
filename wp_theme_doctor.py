@@ -818,6 +818,26 @@ def theme_risk_table(themes, findings):
     return rows
 
 
+def source_summary(themes, findings):
+    """Count installed themes and attribute each finding to one source."""
+    sources = {}
+    by_slug = {}
+    for theme in themes:
+        source = theme["source"] or "wordpress.org"
+        row = sources.setdefault(source, {
+            "source": source, "themes": 0, "active": 0,
+            "inactive": 0, "findings": 0})
+        row["themes"] += 1
+        row["active" if theme["active"] else "inactive"] += 1
+        by_slug.setdefault(normalize_slug(theme["slug"]), row)
+    for finding in findings:
+        row = by_slug.get(normalize_slug(finding.theme))
+        if row is not None:
+            row["findings"] += 1
+    return sorted(sources.values(),
+                  key=lambda row: (-row["findings"], row["source"]))
+
+
 def summarize(themes, findings, as_of, wp_version):
     """Return the summary counts for a theme list."""
     errors = sum(1 for item in findings if item.severity == "error")
@@ -877,6 +897,7 @@ def summarize(themes, findings, as_of, wp_version):
             "bad_data": sum(
                 1 for item in findings
                 if item.rule in bad_data_rules),
+            "by_source": source_summary(themes, findings),
             "theme_table": theme_risk_table(themes, findings)}
 
 
@@ -900,6 +921,13 @@ def render_text(themes, findings, summary):
                  "duplicate slugs: %(duplicate_slugs)d, no "
                  "fallback theme: %(no_fallback_theme)d, bad "
                  "data: %(bad_data)d" % summary)
+    lines.append("")
+    lines.append("Themes by source:")
+    lines.append("%-16s %6s %6s %8s %8s"
+                 % ("source", "themes", "active", "inactive", "findings"))
+    for row in summary["by_source"]:
+        lines.append("%(source)-16s %(themes)6d %(active)6d "
+                     "%(inactive)8d %(findings)8d" % row)
     lines.append("")
     lines.append("Theme risk table:")
     lines.append("%-26s %9s %6s %12s %8s %6s"
